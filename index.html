@@ -2,11 +2,13 @@
 <html lang="zh-CN">
 <head>
     <meta charset="UTF-8">
+    <!-- 增加视口设置，禁止手机端双击缩放和用户缩放，适配移动端屏幕 -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <title>灵动皮影 · AI交互装置</title>
     <style>
         @import url('https://fonts.googleapis.com/css2?family=Ma+Shan+Zheng&display=swap');
         
-        body, html { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #2b0a05; font-family: 'Ma Shan Zheng', serif; }
+        body, html { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #2b0a05; font-family: 'Ma Shan Zheng', serif; touch-action: none; }
 
         /* --- 古风入场界面 --- */
         #overlay {
@@ -15,29 +17,36 @@
             display: flex; flex-direction: column; align-items: center; justify-content: center;
             color: #f4e4bc; z-index: 100; transition: opacity 1.2s;
             border: 20px solid #3d140c; box-sizing: border-box;
+            cursor: pointer; /* 提示用户可以点击 */
         }
-        #overlay h1 { font-size: 100px; margin: 0; letter-spacing: 20px; text-shadow: 0 0 30px rgba(244, 228, 188, 0.5); }
-        #overlay .sub-title { font-size: 30px; margin-top: 30px; padding: 10px 50px; border-top: 2px solid #8b7355; border-bottom: 2px solid #8b7355; letter-spacing: 5px; }
+        /* 针对手机端稍微调整字号 */
+        #overlay h1 { font-size: min(10vw, 100px); margin: 0; letter-spacing: min(2vw, 20px); text-shadow: 0 0 30px rgba(244, 228, 188, 0.5); text-align: center;}
+        #overlay .sub-title { font-size: min(4vw, 30px); margin-top: 30px; padding: 10px 30px; border-top: 2px solid #8b7355; border-bottom: 2px solid #8b7355; letter-spacing: 5px; text-align: center;}
+        #overlay .mobile-tip { font-size: 14px; color: #8b7355; margin-top: 20px; }
 
         /* --- 演戏舞台 --- */
         #stage-container { width: 100vw; height: 100vh; display: flex; justify-content: center; align-items: center; background: #2b0a05; }
         
         #canvas-stage {
             background: #f4e4bc;
-            border: 15px solid #3d140c; /* 初始木质边框 */
+            border: 15px solid #3d140c;
             box-shadow: 0 0 80px rgba(0,0,0,0.9);
             transition: all 0.8s;
+            max-width: 100%; /* 防止手机端溢出 */
+            max-height: 100%;
         }
-        /* 进入演戏后去除边框，全屏显示 */
         #canvas-stage.playing { border: 0px solid transparent; box-shadow: none; background: #ffffff; width: 100vw !important; height: 100vh !important; }
 
         #qr-container {
-            position: absolute; bottom: 40px; right: 50px; text-align: center;
-            background: rgba(255, 255, 255, 0.85); padding: 15px; border: 2px solid #5c1a10; border-radius: 5px;
+            position: absolute; bottom: 20px; right: 20px; text-align: center;
+            background: rgba(255, 255, 255, 0.85); padding: 10px; border: 2px solid #5c1a10; border-radius: 5px;
+            transform: scale(0.8); /* 手机端稍微缩小二维码 */
+            transform-origin: bottom right;
         }
-        #qr-container img { width: 100px; height: 100px; border: 1px solid #5c1a10; }
-        #qr-container p { margin: 8px 0 0 0; color: #5c1a10; font-weight: bold; font-size: 14px; }
+        #qr-container img { width: 80px; height: 80px; border: 1px solid #5c1a10; }
+        #qr-container p { margin: 5px 0 0 0; color: #5c1a10; font-weight: bold; font-size: 12px; }
         
+        /* 移动端必须添加的关键属性：playsinline */
         #input-video { display: none; }
     </style>
 </head>
@@ -46,6 +55,7 @@
 <div id="overlay">
     <h1>灵动皮影</h1>
     <div class="sub-title">挥手入场 · 握拳换角</div>
+    <div class="mobile-tip">（手机端请先点击屏幕任意位置授权音频）</div>
 </div>
 
 <div id="stage-container">
@@ -58,7 +68,8 @@
 </div>
 
 <audio id="bgm" loop src="bgm.mp3"></audio>
-<video id="input-video"></video>
+<!-- 【修复核心1】移动端必须加 autoplay muted playsinline webkit-playsinline 否则无法调用摄像头 -->
+<video id="input-video" autoplay muted playsinline webkit-playsinline></video>
 
 <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"></script>
@@ -71,9 +82,9 @@ const overlay = document.getElementById('overlay');
 const bgm = document.getElementById('bgm');
 
 // ==========================================
-// 【参数配置：使用你已调好的数据】
+// 【参数配置】
 // ==========================================
-const charConfigs = [
+const charConfigs =[
     { 
         name: "唐僧", bodySrc: 'body0.png', armSrc: 'arm0.png', 
         shoulderX: 15, shoulderY: -255, armOffsetX: -15, armOffsetY: -150, 
@@ -91,15 +102,13 @@ const charConfigs = [
     }
 ];
 
-const SHOW_DEBUG_DOT = true; // 调试完毕后可设为 false
-
-// ==========================================
+const SHOW_DEBUG_DOT = false; // 手机端建议关掉调试红点
 
 let isStarted = false;
 let characters = []; 
-let players = [
+let players =[
     { charIndex: 0, fistTimer: 0, x: 0, y: 0, armAngle: 0 },
-    { charIndex: 1, fistTimer: 0, x: 0, y: 0, armAngle: 0 } // 第二个玩家默认为八戒，实现对戏
+    { charIndex: 1, fistTimer: 0, x: 0, y: 0, armAngle: 0 }
 ];
 
 charConfigs.forEach((cfg) => {
@@ -115,13 +124,29 @@ function resize() {
 window.addEventListener('resize', resize);
 resize();
 
+// 【修复核心2】解决手机端浏览器禁止自动播放音频的问题
+// 必须通过用户点击(Click/Touch)来解锁浏览器的音频上下文
+let audioUnlocked = false;
+document.body.addEventListener('click', () => {
+    if (!audioUnlocked) {
+        bgm.play().then(() => {
+            if (!isStarted) {
+                bgm.pause(); // 先播放再暂停，完成解锁
+            }
+            audioUnlocked = true;
+        }).catch(err => console.log("音频解锁等待中..."));
+    }
+}, { once: true });
+
 function onResults(results) {
     if (!isStarted && results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
         isStarted = true;
         overlay.style.opacity = '0';
         canvasElement.classList.add('playing');
         resize();
-        bgm.play().catch(e=>{});
+        
+        // 尝试播放BGM
+        bgm.play().catch(e => console.log("请先点击屏幕授权音频播放"));
         setTimeout(() => overlay.style.display = 'none', 1000);
     }
 
@@ -144,7 +169,7 @@ function onResults(results) {
             let clampedDeg = Math.max(cfg.minDeg, Math.min(cfg.maxDeg, targetDeg));
             p.armAngle = (clampedDeg * Math.PI) / 180;
 
-            const tips = [8, 12, 16, 20]; let folded = 0;
+            const tips =[8, 12, 16, 20]; let folded = 0;
             tips.forEach(i => { if (landmarks[i].y > landmarks[i-2].y) folded++; });
             if (folded >= 3) {
                 p.fistTimer++;
@@ -165,17 +190,16 @@ function drawCharacter(player) {
     canvasCtx.save();
     canvasCtx.translate(player.x, player.y);
 
-    // --- 核心：面对面逻辑 ---
-    // 假设你的图片默认是面朝左的（如 Monk 原图面朝左）
     if (player.x < canvasElement.width / 2) {
-        // 在屏幕左侧：翻转图片，使其面朝右（舞台中心）
         canvasCtx.scale(-1, 1);
     } else {
-        // 在屏幕右侧：保持原样，使其面朝左（舞台中心）
         canvasCtx.scale(1, 1);
     }
 
-    const bH = canvasElement.height * 0.7; 
+    // 针对手机竖屏稍微缩小皮影比例
+    const isMobile = window.innerWidth < 768;
+    const scaleFactor = isMobile ? 0.5 : 0.7; 
+    const bH = canvasElement.height * scaleFactor; 
     const bW = (char.body.width / char.body.height) * bH;
 
     // 1. 绘制身体
@@ -201,11 +225,14 @@ function drawCharacter(player) {
 }
 
 const hands = new Hands({ locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}` });
-hands.setOptions({ maxNumHands: 2, modelComplexity: 1, minDetectionConfidence: 0.6 });
+// 手机端将 modelComplexity 设为 0 可以大幅减少卡顿发热
+hands.setOptions({ maxNumHands: 2, modelComplexity: 0, minDetectionConfidence: 0.6 });
 hands.onResults(onResults);
+
 const camera = new Camera(videoElement, {
     onFrame: async () => { await hands.send({image: videoElement}); },
-    width: 1280, height: 720
+    // 去掉写死的1280x720，让设备自己适应合适的分辨率，避免手机端报错
+    facingMode: 'user' // 强制调用前置摄像头
 });
 camera.start();
 </script>
