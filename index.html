@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <title>灵动皮影 · AI交互装置</title>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Ma+Shan+Zheng&display=swap');
+        
+        body, html { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #2b0a05; font-family: 'Ma Shan Zheng', serif; }
+
+        /* --- 古风入场界面 --- */
+        #overlay {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            background: radial-gradient(circle, #3d140c 0%, #1a0502 100%);
+            display: flex; flex-direction: column; align-items: center; justify-content: center;
+            color: #f4e4bc; z-index: 100; transition: opacity 1.2s;
+            border: 20px solid #3d140c; box-sizing: border-box;
+        }
+        #overlay h1 { font-size: 100px; margin: 0; letter-spacing: 20px; text-shadow: 0 0 30px rgba(244, 228, 188, 0.5); }
+        #overlay .sub-title { font-size: 30px; margin-top: 30px; padding: 10px 50px; border-top: 2px solid #8b7355; border-bottom: 2px solid #8b7355; letter-spacing: 5px; }
+
+        /* --- 演戏舞台 --- */
+        #stage-container { width: 100vw; height: 100vh; display: flex; justify-content: center; align-items: center; background: #2b0a05; }
+        
+        #canvas-stage {
+            background: #f4e4bc;
+            border: 15px solid #3d140c; /* 初始木质边框 */
+            box-shadow: 0 0 80px rgba(0,0,0,0.9);
+            transition: all 0.8s;
+        }
+        /* 进入演戏后去除边框，全屏显示 */
+        #canvas-stage.playing { border: 0px solid transparent; box-shadow: none; background: #ffffff; width: 100vw !important; height: 100vh !important; }
+
+        #qr-container {
+            position: absolute; bottom: 40px; right: 50px; text-align: center;
+            background: rgba(255, 255, 255, 0.85); padding: 15px; border: 2px solid #5c1a10; border-radius: 5px;
+        }
+        #qr-container img { width: 100px; height: 100px; border: 1px solid #5c1a10; }
+        #qr-container p { margin: 8px 0 0 0; color: #5c1a10; font-weight: bold; font-size: 14px; }
+        
+        #input-video { display: none; }
+    </style>
+</head>
+<body>
+
+<div id="overlay">
+    <h1>灵动皮影</h1>
+    <div class="sub-title">挥手入场 · 握拳换角</div>
+</div>
+
+<div id="stage-container">
+    <canvas id="canvas-stage"></canvas>
+</div>
+
+<div id="qr-container">
+    <img src="qrcode.png" alt="扫码">
+    <p>扫码探寻皮影历史</p>
+</div>
+
+<audio id="bgm" loop src="bgm.mp3"></audio>
+<video id="input-video"></video>
+
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"></script>
+
+<script>
+const videoElement = document.getElementById('input-video');
+const canvasElement = document.getElementById('canvas-stage');
+const canvasCtx = canvasElement.getContext('2d');
+const overlay = document.getElementById('overlay');
+const bgm = document.getElementById('bgm');
+
+// ==========================================
+// 【参数配置：使用你已调好的数据】
+// ==========================================
+const charConfigs = [
+    { 
+        name: "唐僧", bodySrc: 'body0.png', armSrc: 'arm0.png', 
+        shoulderX: 15, shoulderY: -255, armOffsetX: -15, armOffsetY: -150, 
+        armScale: 1.5, minDeg: -40, maxDeg: 60 
+    },
+    { 
+        name: "猪八戒", bodySrc: 'body1.png', armSrc: 'arm1.png', 
+        shoulderX: 25, shoulderY: -285, armOffsetX: 0, armOffsetY: -130, 
+        armScale: 1.6, minDeg: -30, maxDeg: 50 
+    },
+    { 
+        name: "孙悟空", bodySrc: 'body2.png', armSrc: 'arm2.png', 
+        shoulderX: -25, shoulderY: -280, armOffsetX: 0, armOffsetY: -100, 
+        armScale: 1.4, minDeg: -60, maxDeg: 80 
+    }
+];
+
+const SHOW_DEBUG_DOT = true; // 调试完毕后可设为 false
+
+// ==========================================
+
+let isStarted = false;
+let characters = []; 
+let players = [
+    { charIndex: 0, fistTimer: 0, x: 0, y: 0, armAngle: 0 },
+    { charIndex: 1, fistTimer: 0, x: 0, y: 0, armAngle: 0 } // 第二个玩家默认为八戒，实现对戏
+];
+
+charConfigs.forEach((cfg) => {
+    let bImg = new Image(); bImg.src = cfg.bodySrc;
+    let aImg = new Image(); aImg.src = cfg.armSrc;
+    characters.push({ body: bImg, arm: aImg, config: cfg });
+});
+
+function resize() {
+    canvasElement.width = isStarted ? window.innerWidth : window.innerWidth * 0.9;
+    canvasElement.height = isStarted ? window.innerHeight : window.innerHeight * 0.85;
+}
+window.addEventListener('resize', resize);
+resize();
+
+function onResults(results) {
+    if (!isStarted && results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+        isStarted = true;
+        overlay.style.opacity = '0';
+        canvasElement.classList.add('playing');
+        resize();
+        bgm.play().catch(e=>{});
+        setTimeout(() => overlay.style.display = 'none', 1000);
+    }
+
+    canvasCtx.save();
+    canvasCtx.clearRect(0, 0, canvasElement.width, canvasElement.height);
+    canvasCtx.fillStyle = isStarted ? "#FFFFFF" : "#f4e4bc";
+    canvasCtx.fillRect(0, 0, canvasElement.width, canvasElement.height);
+
+    if (results.multiHandLandmarks) {
+        results.multiHandLandmarks.forEach((landmarks, index) => {
+            if (index > 1) return;
+            let p = players[index];
+            const cfg = characters[p.charIndex].config;
+
+            p.x = (1 - landmarks[0].x) * canvasElement.width;
+            p.y = landmarks[0].y * canvasElement.height;
+
+            let verticalDist = landmarks[9].y - landmarks[8].y; 
+            let targetDeg = verticalDist * 350; 
+            let clampedDeg = Math.max(cfg.minDeg, Math.min(cfg.maxDeg, targetDeg));
+            p.armAngle = (clampedDeg * Math.PI) / 180;
+
+            const tips = [8, 12, 16, 20]; let folded = 0;
+            tips.forEach(i => { if (landmarks[i].y > landmarks[i-2].y) folded++; });
+            if (folded >= 3) {
+                p.fistTimer++;
+                if (p.fistTimer === 40) { p.charIndex = (p.charIndex + 1) % characters.length; p.fistTimer = 0; }
+            } else { p.fistTimer = 0; }
+
+            drawCharacter(p);
+        });
+    }
+    canvasCtx.restore();
+}
+
+function drawCharacter(player) {
+    const char = characters[player.charIndex];
+    if (!char.body.complete || !char.arm.complete) return;
+    const cfg = char.config;
+
+    canvasCtx.save();
+    canvasCtx.translate(player.x, player.y);
+
+    // --- 核心：面对面逻辑 ---
+    // 假设你的图片默认是面朝左的（如 Monk 原图面朝左）
+    if (player.x < canvasElement.width / 2) {
+        // 在屏幕左侧：翻转图片，使其面朝右（舞台中心）
+        canvasCtx.scale(-1, 1);
+    } else {
+        // 在屏幕右侧：保持原样，使其面朝左（舞台中心）
+        canvasCtx.scale(1, 1);
+    }
+
+    const bH = canvasElement.height * 0.7; 
+    const bW = (char.body.width / char.body.height) * bH;
+
+    // 1. 绘制身体
+    canvasCtx.drawImage(char.body, -bW/2, -bH * 0.75, bW, bH);
+
+    // 2. 绘制胳膊
+    canvasCtx.save();
+    canvasCtx.translate(cfg.shoulderX, cfg.shoulderY); 
+    
+    if(SHOW_DEBUG_DOT) {
+        canvasCtx.fillStyle = "red";
+        canvasCtx.beginPath(); canvasCtx.arc(0, 0, 6, 0, Math.PI*2); canvasCtx.fill();
+    }
+
+    canvasCtx.rotate(player.armAngle); 
+    const aH = bH * 0.5 * cfg.armScale;
+    const aW = (char.arm.width / char.arm.height) * aH;
+    
+    canvasCtx.drawImage(char.arm, -aW/2 + cfg.armOffsetX, 0 + cfg.armOffsetY, aW, aH);
+    canvasCtx.restore();
+
+    canvasCtx.restore();
+}
+
+const hands = new Hands({ locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}` });
+hands.setOptions({ maxNumHands: 2, modelComplexity: 1, minDetectionConfidence: 0.6 });
+hands.onResults(onResults);
+const camera = new Camera(videoElement, {
+    onFrame: async () => { await hands.send({image: videoElement}); },
+    width: 1280, height: 720
+});
+camera.start();
+</script>
+</body>
+</html>
